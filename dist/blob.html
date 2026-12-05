@@ -1,0 +1,1416 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Blob — un million d'agents sur ton GPU</title>
+  <meta name="description" content="Simulation temps réel du blob (Physarum polycephalum) : jusqu'à 4 millions d'agents calculés sur la carte graphique en WebGL2, sans aucune dépendance.">
+  <meta name="theme-color" content="#05060a">
+  <meta property="og:title" content="Blob — un million d'agents sur ton GPU">
+  <meta property="og:description" content="Un organisme sans cerveau qui construit des réseaux optimaux. Simulé en direct dans ton navigateur.">
+  <meta property="og:image" content="/docs/preview.jpg">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='42' fill='%23ffc93c'/></svg>">
+  <style>
+:root {
+  --fg: #f4efe6;
+  --muted: rgba(244, 239, 230, 0.55);
+  --glass: rgba(14, 14, 20, 0.62);
+  --line: rgba(255, 255, 255, 0.1);
+  --accent: #ffc93c;
+  --radius: 14px;
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+}
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; height: 100%; overflow: hidden;
+  background: #05060a; color: var(--fg);
+  font: 14px/1.5 var(--font);
+  -webkit-font-smoothing: antialiased;
+  overscroll-behavior: none;
+}
+button { font: inherit; color: inherit; }
+
+#stage {
+  position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh;
+  display: block; touch-action: none; cursor: crosshair;
+}
+
+/* --- chrome that fades with H ------------------------------------------ */
+.ui-hidden .brand, .ui-hidden .presets, .ui-hidden .toolbar,
+.ui-hidden .panel, .ui-hidden .hint { opacity: 0; pointer-events: none; }
+.brand, .presets, .toolbar, .panel, .hint { transition: opacity .35s, transform .35s; }
+
+.brand {
+  position: fixed; top: 18px; left: 22px; pointer-events: none;
+  text-shadow: 0 2px 20px rgba(0, 0, 0, .6);
+}
+.brand h1 {
+  margin: 0; font-size: 34px; font-weight: 800; letter-spacing: -0.04em; line-height: 1;
+}
+.brand h1 span { color: var(--accent); }
+.stats { margin: 6px 0 0; font: 12px var(--mono); color: var(--muted); }
+
+.hint {
+  position: fixed; top: 22px; right: 22px; max-width: 320px;
+  text-align: right; color: var(--muted); font-size: 13px;
+  text-shadow: 0 2px 16px rgba(0, 0, 0, .8); pointer-events: none;
+}
+
+/* --- presets ------------------------------------------------------------- */
+.presets {
+  position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: calc(86px + var(--safe-b));
+  display: flex; gap: 6px; max-width: calc(100vw - 24px);
+  overflow-x: auto; scrollbar-width: none; padding: 4px;
+}
+.presets::-webkit-scrollbar { display: none; }
+.presets button {
+  flex: none; border: 1px solid var(--line); background: var(--glass);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  padding: 7px 14px; border-radius: 999px; cursor: pointer;
+  font-size: 13px; white-space: nowrap; transition: background .2s, border-color .2s;
+}
+.presets button:hover { border-color: rgba(255, 255, 255, .3); }
+.presets button.active { background: var(--fg); color: #111; border-color: var(--fg); }
+.presets kbd {
+  font: 10px var(--mono); opacity: .45; margin-right: 6px;
+}
+
+/* --- toolbar -------------------------------------------------------------- */
+.toolbar {
+  position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: calc(18px + var(--safe-b));
+  display: flex; gap: 6px; padding: 6px; border-radius: 18px;
+  background: var(--glass); border: 1px solid var(--line);
+  backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 10px 40px rgba(0, 0, 0, .45);
+}
+.tools, .actions { display: flex; gap: 2px; }
+.tools { padding-right: 6px; border-right: 1px solid var(--line); }
+.toolbar button {
+  display: flex; align-items: center; gap: 6px;
+  height: 44px; min-width: 44px; padding: 0 12px; border: 0; border-radius: 12px;
+  background: transparent; cursor: pointer; transition: background .15s;
+}
+.toolbar button:hover { background: rgba(255, 255, 255, .08); }
+.toolbar button.active { background: rgba(255, 255, 255, .16); }
+.toolbar svg {
+  width: 20px; height: 20px; fill: none; stroke: currentColor;
+  stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none;
+}
+.toolbar .actions button { padding: 0; justify-content: center; }
+.i-play { display: none; }
+.paused .i-play { display: block; }
+.paused .i-pause { display: none; }
+.rec-dot { fill: #ff4d4d; stroke: none; }
+.recording #btn-rec { background: rgba(255, 77, 77, .2); }
+.recording .rec-dot { animation: blink 1s infinite; }
+@keyframes blink { 50% { opacity: .25; } }
+
+/* --- panel ---------------------------------------------------------------- */
+.panel {
+  position: fixed; top: 14px; right: 14px; bottom: calc(150px + var(--safe-b));
+  width: 300px; display: flex; flex-direction: column;
+  background: var(--glass); border: 1px solid var(--line); border-radius: var(--radius);
+  backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+  box-shadow: 0 10px 50px rgba(0, 0, 0, .5);
+  transform: translateX(calc(100% + 30px));
+}
+.panel.open { transform: none; }
+.panel-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 12px 14px 6px;
+}
+.panel-head h2 { margin: 0; font-size: 15px; font-weight: 700; }
+.panel-body { overflow-y: auto; padding: 0 14px 16px; }
+.close {
+  border: 0; background: transparent; font-size: 24px; line-height: 1;
+  width: 36px; height: 36px; border-radius: 10px; cursor: pointer; color: var(--muted);
+}
+.close:hover { background: rgba(255, 255, 255, .08); color: var(--fg); }
+
+.group { margin-top: 14px; }
+.group h3 {
+  margin: 0 0 6px; font: 600 11px var(--mono); text-transform: uppercase;
+  letter-spacing: .08em; color: var(--muted);
+}
+.ctl { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 8px; padding: 5px 0; }
+.ctl label { font-size: 13px; }
+.ctl output { font: 12px var(--mono); color: var(--muted); }
+.ctl input[type=range] { grid-column: 1 / -1; }
+.ctl select, .seg { grid-column: 1 / -1; }
+
+input[type=range] {
+  -webkit-appearance: none; appearance: none; width: 100%; height: 22px; background: transparent; margin: 0;
+}
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 4px; background: rgba(255, 255, 255, .14); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 4px; background: rgba(255, 255, 255, .14); }
+input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%;
+  background: var(--fg); margin-top: -6px; box-shadow: 0 0 0 4px rgba(255, 255, 255, .08);
+}
+input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: var(--fg); }
+
+select {
+  width: 100%; padding: 8px 10px; border-radius: 10px;
+  background: rgba(255, 255, 255, .06); border: 1px solid var(--line); color: var(--fg);
+}
+select option { background: #15151c; }
+.seg { display: flex; gap: 4px; }
+.seg button {
+  flex: 1; padding: 7px 0; border-radius: 9px; border: 1px solid var(--line);
+  background: rgba(255, 255, 255, .04); cursor: pointer; font-size: 12px;
+}
+.seg button.active { background: var(--fg); color: #111; }
+.note { font-size: 12px; color: var(--muted); margin: 6px 0 0; }
+
+/* --- info dialog ------------------------------------------------------------ */
+dialog {
+  border: 1px solid var(--line); border-radius: 18px; padding: 0;
+  background: rgba(16, 16, 22, .92); color: var(--fg);
+  max-width: min(620px, calc(100vw - 28px)); max-height: calc(100dvh - 40px);
+  backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, .6);
+}
+dialog::backdrop { background: rgba(0, 0, 0, .45); }
+dialog article { padding: 26px 28px 22px; overflow-y: auto; max-height: calc(100dvh - 42px); position: relative; }
+dialog .close { position: absolute; top: 14px; right: 14px; }
+dialog h2 { margin: 0 36px 10px 0; font-size: 22px; letter-spacing: -0.02em; }
+dialog h3 { margin: 20px 0 6px; font-size: 14px; color: var(--accent); }
+dialog p, dialog li { color: rgba(244, 239, 230, .82); }
+dialog ol { padding-left: 20px; }
+dialog a { color: var(--accent); }
+.keys { list-style: none; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+kbd {
+  font: 11px var(--mono); padding: 2px 6px; border-radius: 6px;
+  border: 1px solid var(--line); background: rgba(255, 255, 255, .06);
+}
+.credits { font-size: 12px; margin-top: 18px; }
+
+/* --- toast & fatal ---------------------------------------------------------- */
+.toast {
+  position: fixed; left: 50%; top: 22px; transform: translate(-50%, -20px);
+  padding: 9px 16px; border-radius: 999px; background: var(--fg); color: #111;
+  font-weight: 600; font-size: 13px; opacity: 0; pointer-events: none;
+  transition: opacity .25s, transform .25s; z-index: 10;
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+.fatal {
+  position: fixed; inset: 0; display: grid; place-content: center; text-align: center;
+  padding: 30px; background: #05060a;
+}
+.fatal[hidden] { display: none; }
+
+/* --- mobile ------------------------------------------------------------------ */
+@media (max-width: 720px) {
+  .brand { top: calc(12px + env(safe-area-inset-top, 0px)); left: 16px; }
+  .brand h1 { font-size: 28px; }
+  .hint { display: none; }
+  .toolbar { left: 8px; right: 8px; transform: none; justify-content: space-between; gap: 2px; padding: 4px; }
+  .toolbar button { height: 42px; min-width: 34px; padding: 0 6px; }
+  .toolbar .tools, .toolbar .actions { gap: 0; }
+  .presets kbd { display: none; }
+  .tools button span { display: none; }
+  .tools { padding-right: 2px; }
+  .actions #btn-share { display: none; }
+  .presets { left: 0; right: 0; transform: none; max-width: none; padding: 4px 10px; bottom: calc(74px + var(--safe-b)); }
+  .panel {
+    top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 62dvh;
+    border-radius: 20px 20px 0 0; padding-bottom: var(--safe-b);
+    transform: translateY(105%);
+  }
+  .panel.open { transform: none; }
+}
+
+</style>
+</head>
+<body>
+  <canvas id="stage" aria-label="Simulation du blob"></canvas>
+
+  <header class="brand">
+    <h1>blob<span>.</span></h1>
+    <p class="stats"><span id="stat-agents">–</span> agents · <span id="stat-fps">–</span> ips</p>
+  </header>
+
+  <div class="hint" id="hint"></div>
+
+  <nav class="presets" id="presets" aria-label="Préréglages"></nav>
+
+  <div class="toolbar" role="toolbar" aria-label="Outils">
+    <div class="tools" id="tools">
+      <button data-tool="paint" class="active" title="Peindre une piste (P)"><svg viewBox="0 0 24 24"><path d="M4 20c2 0 4-1 4-4 0-1.5 1-3 3-3l9-9-2-2-9 9c-2 0-3 1-3 3 0 3-2 4-2 6z"/></svg><span>Peindre</span></button>
+      <button data-tool="erase" title="Effacer (E)"><svg viewBox="0 0 24 24"><path d="M16 3l5 5-11 11H5l-2-2L16 3zM3 21h18"/></svg><span>Effacer</span></button>
+      <button data-tool="repel" title="Repousser (R)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l3 3M16 16l3 3M19 5l-3 3M8 16l-3 3"/></svg><span>Repousser</span></button>
+      <button data-tool="food" title="Nourriture (F)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="8" stroke-dasharray="3 3"/></svg><span>Nourrir</span></button>
+    </div>
+    <div class="actions">
+      <button id="btn-play" title="Pause (Espace)"><svg viewBox="0 0 24 24" class="i-pause"><path d="M7 5v14M17 5v14"/></svg><svg viewBox="0 0 24 24" class="i-play"><path d="M7 4l13 8-13 8z"/></svg></button>
+      <button id="btn-reset" title="Recommencer (Retour arrière)"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></svg></button>
+      <button id="btn-shot" title="Photo (S)"><svg viewBox="0 0 24 24"><path d="M4 7h3l2-3h6l2 3h3v13H4z"/><circle cx="12" cy="13" r="4"/></svg></button>
+      <button id="btn-rec" title="Enregistrer une vidéo (V)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7" class="rec-dot"/></svg></button>
+      <button id="btn-share" title="Copier le lien de cette configuration"><svg viewBox="0 0 24 24"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg></button>
+      <button id="btn-panel" title="Réglages (G)"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></button>
+      <button id="btn-info" title="À propos (I)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg></button>
+    </div>
+  </div>
+
+  <aside class="panel" id="panel" aria-label="Réglages">
+    <div class="panel-head">
+      <h2>Réglages</h2>
+      <button class="close" data-close="panel" aria-label="Fermer">×</button>
+    </div>
+    <div class="panel-body" id="controls"></div>
+  </aside>
+
+  <dialog id="info">
+    <article>
+      <button class="close" data-close="info" aria-label="Fermer">×</button>
+      <h2>Le blob, une intelligence sans cerveau</h2>
+      <p><em>Physarum polycephalum</em> est une cellule unique, sans neurone, qui sait pourtant trouver le plus court chemin dans un labyrinthe. En 2010, des chercheurs ont posé des flocons d'avoine aux emplacements des villes autour de Tokyo : en une journée, le blob a tissé un réseau presque aussi efficace que le vrai réseau ferré.</p>
+      <h3>Ce que tu regardes</h3>
+      <p>Chaque point lumineux est la trace laissée par des centaines de milliers d'agents minuscules. Chacun suit trois règles :</p>
+      <ol>
+        <li><strong>Sentir</strong> : trois capteurs, devant, à gauche et à droite, mesurent la piste chimique.</li>
+        <li><strong>Tourner</strong> vers le capteur qui sent le plus.</li>
+        <li><strong>Avancer et déposer</strong> un peu de piste. La piste se diffuse puis s'évapore.</li>
+      </ol>
+      <p>Rien d'autre. Le réseau émerge tout seul de ces règles locales, c'est l'algorithme de Jeff Jones (2010).</p>
+      <h3>Sous le capot</h3>
+      <p>Tout tourne sur la carte graphique en WebGL2 : la position de chaque agent est stockée dans une texture flottante, et chaque image enchaîne quatre passes de shaders (mise à jour, dépôt additif, diffusion, rendu). Zéro dépendance, zéro étape de build.</p>
+      <h3>Raccourcis</h3>
+      <ul class="keys">
+        <li><kbd>Espace</kbd> pause</li><li><kbd>⌫</kbd> recommencer</li>
+        <li><kbd>1</kbd>–<kbd>7</kbd> préréglages</li><li><kbd>P</kbd> <kbd>E</kbd> <kbd>R</kbd> <kbd>F</kbd> outils</li>
+        <li><kbd>G</kbd> réglages</li><li><kbd>H</kbd> masquer l'interface</li>
+        <li><kbd>S</kbd> photo</li><li><kbd>V</kbd> vidéo</li>
+      </ul>
+      <p class="credits">Code source sur <a id="repo-link" href="https://github.com" target="_blank" rel="noopener">GitHub</a>.</p>
+    </article>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <div class="fatal" id="fatal" hidden>
+    <h2>Oups.</h2>
+    <p id="fatal-msg"></p>
+    <p>Essaie avec un navigateur récent (Chrome, Firefox, Safari 15+, Edge).</p>
+  </div>
+
+  <script type="module">
+// ---- js/shaders.js ----
+// GLSL ES 3.00 shaders for the Physarum simulation.
+// All simulation state lives on the GPU:
+//   - agents : RGBA32F texture, one texel per agent  (x, y, heading, species)
+//   - trail  : RGBA16F texture, one channel per species (chemo-attractant map)
+
+const MAX_FOOD = 32;
+
+const FULLSCREEN_VS = /* glsl */ `#version 300 es
+// Fullscreen triangle generated from gl_VertexID, no vertex buffer needed.
+void main() {
+  vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+const COMMON = /* glsl */ `
+float hash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+vec4 speciesMask(float s) {
+  return s < 0.5 ? vec4(1, 0, 0, 0) : s < 1.5 ? vec4(0, 1, 0, 0) : vec4(0, 0, 1, 0);
+}
+// Shortest vector on a torus (the world wraps around).
+vec2 torusDelta(vec2 d, vec2 size) {
+  return d - size * floor(d / size + 0.5);
+}
+`;
+
+// ---------------------------------------------------------------------------
+// 1. Agent update: sense -> rotate -> move. One fragment = one agent.
+// ---------------------------------------------------------------------------
+const UPDATE_FS = /* glsl */ `#version 300 es
+precision highp float;
+precision highp sampler2D;
+
+uniform sampler2D uAgents;
+uniform sampler2D uTrail;
+uniform vec2  uRes;          // trail map size in pixels
+uniform float uSensorAngle;  // radians
+uniform float uSensorDist;   // pixels
+uniform float uTurn;         // radians per step
+uniform float uSpeed;        // pixels per step
+uniform float uJitter;       // random wander, 0..1
+uniform float uRepulsion;    // how much other species' trails repel
+uniform float uSeed;
+uniform vec4  uPointer;      // x, y (sim px), radius, active (1 = repel)
+
+out vec4 outAgent;
+${COMMON}
+
+float sense(vec2 pos, float ang, vec4 mask) {
+  vec2 p = pos + vec2(cos(ang), sin(ang)) * uSensorDist;
+  vec4 t = texture(uTrail, p / uRes);
+  float own = dot(t, mask);
+  float others = t.r + t.g + t.b - own;
+  return own - uRepulsion * others;
+}
+
+void main() {
+  ivec2 id = ivec2(gl_FragCoord.xy);
+  vec4 a = texelFetch(uAgents, id, 0);
+  vec2 pos = a.xy;
+  float ang = a.z;
+  vec4 mask = speciesMask(a.w);
+
+  float F = sense(pos, ang, mask);
+  float L = sense(pos, ang + uSensorAngle, mask);
+  float R = sense(pos, ang - uSensorAngle, mask);
+
+  float rnd = hash12(vec2(id) + uSeed);
+
+  if (F >= L && F >= R) {
+    // keep going straight
+  } else if (F < L && F < R) {
+    ang += (rnd - 0.5) * 2.0 * uTurn;   // both sides better: pick randomly
+  } else if (L > R) {
+    ang += uTurn;
+  } else {
+    ang -= uTurn;
+  }
+  ang += (rnd - 0.5) * uJitter;
+
+  // Pointer repulsion: agents within the radius steer away from the finger.
+  if (uPointer.w > 0.5) {
+    vec2 d = torusDelta(pos - uPointer.xy, uRes);
+    float dist = length(d);
+    if (dist < uPointer.z && dist > 0.001) {
+      float target = atan(d.y, d.x);
+      float diff = atan(sin(target - ang), cos(target - ang));
+      float k = 1.0 - dist / uPointer.z;
+      ang += clamp(diff, -0.8, 0.8) * k;
+    }
+  }
+
+  pos += vec2(cos(ang), sin(ang)) * uSpeed;
+  pos = mod(pos, uRes);              // wrap around the world
+  ang = mod(ang, 6.28318530718);
+
+  outAgent = vec4(pos, ang, a.w);
+}`;
+
+// ---------------------------------------------------------------------------
+// 2. Deposit: every agent is a 1px point additively blended into the trail.
+// ---------------------------------------------------------------------------
+const DEPOSIT_VS = /* glsl */ `#version 300 es
+precision highp float;
+precision highp sampler2D;
+uniform sampler2D uAgents;
+uniform int   uTexW;
+uniform vec2  uRes;
+uniform float uDeposit;
+out vec4 vColor;
+${COMMON}
+void main() {
+  ivec2 id = ivec2(gl_VertexID % uTexW, gl_VertexID / uTexW);
+  vec4 a = texelFetch(uAgents, id, 0);
+  gl_Position = vec4(a.xy / uRes * 2.0 - 1.0, 0.0, 1.0);
+  gl_PointSize = 1.0;
+  vColor = speciesMask(a.w) * uDeposit;
+}`;
+
+const DEPOSIT_FS = /* glsl */ `#version 300 es
+precision highp float;
+in vec4 vColor;
+out vec4 outColor;
+void main() { outColor = vColor; }`;
+
+// ---------------------------------------------------------------------------
+// 3. Diffuse + decay, plus food sources and the paint/erase brush.
+// ---------------------------------------------------------------------------
+const DIFFUSE_FS = /* glsl */ `#version 300 es
+precision highp float;
+precision highp sampler2D;
+uniform sampler2D uTrail;
+uniform vec2  uRes;
+uniform float uDecay;
+uniform float uDiffuse;
+uniform vec4  uFood[${MAX_FOOD}];   // x, y, radius, unused
+uniform int   uFoodCount;
+uniform float uFoodStrength;
+uniform vec4  uBrush;               // x, y, radius, mode (+1 paint, -1 erase, 0 off)
+uniform float uBrushStrength;
+out vec4 outTrail;
+${COMMON}
+void main() {
+  vec2 px = 1.0 / uRes;
+  vec2 uv = gl_FragCoord.xy * px;
+  vec4 center = texture(uTrail, uv);
+  vec4 sum = vec4(0.0);
+  for (int y = -1; y <= 1; y++)
+    for (int x = -1; x <= 1; x++)
+      sum += texture(uTrail, uv + vec2(x, y) * px);
+  vec4 v = mix(center, sum / 9.0, uDiffuse) * uDecay;
+
+  for (int i = 0; i < ${MAX_FOOD}; i++) {
+    if (i >= uFoodCount) break;
+    vec2 d = torusDelta(gl_FragCoord.xy - uFood[i].xy, uRes);
+    float r = uFood[i].z;
+    v.rgb += smoothstep(r, r * 0.25, length(d)) * uFoodStrength;
+  }
+
+  if (uBrush.w != 0.0) {
+    vec2 d = torusDelta(gl_FragCoord.xy - uBrush.xy, uRes);
+    float f = smoothstep(uBrush.z, 0.0, length(d));
+    if (uBrush.w > 0.0) v.rgb += f * uBrushStrength;
+    else v *= 1.0 - f;
+  }
+
+  outTrail = clamp(v, 0.0, 60000.0);   // stay inside half-float range
+}`;
+
+// ---------------------------------------------------------------------------
+// 4. Display: tone-map each species channel to a palette colour.
+// ---------------------------------------------------------------------------
+const RENDER_FS = /* glsl */ `#version 300 es
+precision highp float;
+precision highp sampler2D;
+uniform sampler2D uTrail;
+uniform vec2  uView;
+uniform vec2  uRes;
+uniform vec3  uBg;
+uniform vec3  uC0;
+uniform vec3  uC1;
+uniform vec3  uC2;
+uniform float uExposure;
+uniform vec4  uFood[${MAX_FOOD}];
+uniform int   uFoodCount;
+uniform float uTime;
+uniform vec4  uPointer;             // x, y, radius, visible
+out vec4 outColor;
+${COMMON}
+
+vec3 shade(vec4 t) {
+  vec3 f = 1.0 - exp(-t.rgb * uExposure);
+  return uC0 * f.r + uC1 * f.g + uC2 * f.b;
+}
+
+void main() {
+  vec2 uv = gl_FragCoord.xy / uView;
+  vec2 px = 1.0 / uRes;
+  vec3 col = shade(texture(uTrail, uv));
+
+  // cheap glow: a wider, dimmer sample ring
+  vec3 glow = vec3(0.0);
+  for (int i = 0; i < 8; i++) {
+    float a = float(i) * 0.785398;
+    glow += shade(texture(uTrail, uv + vec2(cos(a), sin(a)) * px * 6.0));
+  }
+  col += glow / 8.0 * 0.35;
+
+  // bright highlights where the network is densest
+  col += pow(max(col - 0.75, 0.0), vec3(2.0)) * 1.5;
+
+  col = uBg + col;
+
+  vec2 simPx = uv * uRes;
+  for (int i = 0; i < ${MAX_FOOD}; i++) {
+    if (i >= uFoodCount) break;
+    vec2 d = torusDelta(simPx - uFood[i].xy, uRes);
+    float r = uFood[i].z;
+    float dist = length(d);
+    float pulse = 0.5 + 0.5 * sin(uTime * 2.5 + float(i));
+    float ring = smoothstep(1.6, 0.0, abs(dist - r * 1.15));
+    float core = smoothstep(r * 0.55, 0.0, dist);
+    col += vec3(1.0, 0.85, 0.45) * (ring * (0.35 + 0.35 * pulse) + core * 0.6);
+  }
+
+  if (uPointer.w > 0.5) {
+    float dist = length(torusDelta(simPx - uPointer.xy, uRes));
+    col += vec3(0.6) * smoothstep(1.5, 0.0, abs(dist - uPointer.z)) * 0.5;
+  }
+
+  // vignette + subtle film grain
+  float vig = smoothstep(1.25, 0.35, length(uv - 0.5) * 1.35);
+  col *= mix(0.55, 1.0, vig);
+  col += (hash12(gl_FragCoord.xy + fract(uTime) * 100.0) - 0.5) * 0.02;
+
+  outColor = vec4(pow(clamp(col, 0.0, 1.0), vec3(0.95)), 1.0);
+}`;
+
+
+// ---- js/presets.js ----
+// Colour palettes and behaviour presets.
+
+const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+
+const PALETTES = {
+  bioluminescence: { name: 'Bioluminescence', bg: hex('#03060d'), colors: [hex('#3ef2d0'), hex('#ff4fa3'), hex('#ffd25a')] },
+  blob:            { name: 'Blob jaune',      bg: hex('#0b0703'), colors: [hex('#ffc93c'), hex('#ff6b35'), hex('#7bdff2')] },
+  magma:           { name: 'Magma',           bg: hex('#080204'), colors: [hex('#ff5a1f'), hex('#ffd166'), hex('#9b5de5')] },
+  aurore:          { name: 'Aurore',          bg: hex('#020812'), colors: [hex('#7cff6b'), hex('#5ab8ff'), hex('#e36bff')] },
+  encre:           { name: 'Encre',           bg: hex('#f3efe6'), colors: [[-0.88, -0.86, -0.82], [-0.15, -0.62, -0.72], [-0.75, -0.5, -0.1]] }, // subtractive
+  neon:            { name: 'Néon',            bg: hex('#05010a'), colors: [hex('#00e5ff'), hex('#ff2bd6'), hex('#b4ff39')] },
+};
+
+const PATTERNS = {
+  random: 'Aléatoire',
+  disk: 'Disque',
+  ring: 'Anneau',
+  center: 'Big bang',
+  clusters: 'Colonies',
+  food: 'Depuis la nourriture',
+};
+
+// Parameters common to every preset; presets override a subset.
+const DEFAULTS = {
+  sensorAngle: 30,   // degrees
+  sensorDist: 12,    // css pixels
+  turn: 25,          // degrees per step
+  speed: 1.2,        // css pixels per step
+  jitter: 0.05,
+  deposit: 1,
+  decay: 0.94,
+  diffuse: 0.5,
+  repulsion: 0.5,
+  species: 1,
+  exposure: 0.9,
+  steps: 2,
+  resolution: 1,
+  agentSide: 1024,
+  palette: 'bioluminescence',
+  pattern: 'random',
+};
+
+const PRESETS = [
+  {
+    id: 'reseau',
+    name: 'Réseau',
+    hint: 'Le comportement classique : un réseau de transport qui s\'optimise tout seul.',
+    params: { sensorAngle: 30, sensorDist: 12, turn: 25, speed: 1.2, decay: 0.92, diffuse: 0.25, species: 1, palette: 'blob', pattern: 'random', exposure: 0.6 },
+  },
+  {
+    id: 'corail',
+    name: 'Corail',
+    hint: 'Grand angle de vision et virages doux : des structures qui s\'étendent en éventail.',
+    params: { sensorAngle: 50, sensorDist: 26, turn: 14, speed: 1.6, decay: 0.965, diffuse: 0.35, species: 1, palette: 'bioluminescence', pattern: 'disk', exposure: 0.9 },
+  },
+  {
+    id: 'guerre',
+    name: 'Trois colonies',
+    hint: 'Trois espèces qui suivent leur propre piste et fuient celle des autres.',
+    params: { sensorAngle: 35, sensorDist: 16, turn: 30, speed: 1.3, decay: 0.93, diffuse: 0.45, species: 3, repulsion: 0.8, palette: 'neon', pattern: 'clusters', exposure: 1.1 },
+  },
+  {
+    id: 'cellules',
+    name: 'Cellules',
+    hint: 'Capteurs très ouverts et rotation brutale : un tissu de cellules qui respire.',
+    params: { sensorAngle: 60, sensorDist: 30, turn: 60, speed: 1.0, decay: 0.85, diffuse: 0.3, species: 1, palette: 'aurore', pattern: 'random', exposure: 0.8 },
+  },
+  {
+    id: 'bigbang',
+    name: 'Big bang',
+    hint: 'Tous les agents partent du centre en même temps.',
+    params: { sensorAngle: 22, sensorDist: 22, turn: 12, speed: 2.0, decay: 0.96, diffuse: 0.4, species: 2, repulsion: 0.4, palette: 'magma', pattern: 'center', exposure: 0.5 },
+  },
+  {
+    id: 'villes',
+    name: 'Villes',
+    hint: 'Des sources de nourriture : le blob trace le réseau qui les relie, comme les lignes de train de Tokyo.',
+    food: 'cities',
+    params: { sensorAngle: 40, sensorDist: 20, turn: 30, speed: 1.3, decay: 0.9, diffuse: 0.2, species: 1, palette: 'blob', pattern: 'food', exposure: 0.6 },
+  },
+  {
+    id: 'encre',
+    name: 'Encre',
+    hint: 'Les mêmes règles, rendues comme de l\'encre sur du papier.',
+    params: { sensorAngle: 40, sensorDist: 18, turn: 20, speed: 1.3, decay: 0.95, diffuse: 0.45, species: 1, palette: 'encre', pattern: 'ring', exposure: 0.7 },
+  },
+];
+
+/** A hand-placed constellation of "cities" (normalised coordinates). */
+function cityLayout() {
+  const pts = [
+    [0.5, 0.5], [0.36, 0.58], [0.62, 0.62], [0.44, 0.34], [0.66, 0.4],
+    [0.25, 0.72], [0.18, 0.45], [0.3, 0.22], [0.55, 0.16], [0.8, 0.25],
+    [0.84, 0.55], [0.74, 0.8], [0.52, 0.84], [0.12, 0.85], [0.9, 0.85],
+    [0.08, 0.18], [0.38, 0.9], [0.92, 0.1],
+  ];
+  return pts.map(([x, y]) => ({ x, y }));
+}
+
+// ---- js/ui.js ----
+// Tiny dependency-free control panel.
+
+const AGENT_OPTIONS = [
+  [256, '65 k'], [512, '262 k'], [1024, '1 M'], [1448, '2 M'], [2048, '4,2 M'],
+];
+const RES_OPTIONS = [[0.5, 'Basse'], [0.75, 'Moyenne'], [1, 'Normale'], [1.5, 'Haute']];
+
+function schema({ PALETTES, PATTERNS }) {
+  return [
+    {
+      title: 'Comportement',
+      items: [
+        { k: 'sensorAngle', label: 'Angle des capteurs', type: 'range', min: 5, max: 120, step: 1, fmt: (v) => `${v}°` },
+        { k: 'sensorDist', label: 'Portée des capteurs', type: 'range', min: 2, max: 60, step: 0.5, fmt: (v) => `${v} px` },
+        { k: 'turn', label: 'Rotation par pas', type: 'range', min: 2, max: 90, step: 1, fmt: (v) => `${v}°` },
+        { k: 'speed', label: 'Vitesse', type: 'range', min: 0.2, max: 4, step: 0.05, fmt: (v) => v.toFixed(2) },
+        { k: 'jitter', label: 'Errance', type: 'range', min: 0, max: 1, step: 0.01, fmt: (v) => v.toFixed(2) },
+      ],
+    },
+    {
+      title: 'Chimie',
+      items: [
+        { k: 'decay', label: 'Persistance de la piste', type: 'range', min: 0.8, max: 0.995, step: 0.001, fmt: (v) => v.toFixed(3) },
+        { k: 'diffuse', label: 'Diffusion', type: 'range', min: 0, max: 1, step: 0.01, fmt: (v) => v.toFixed(2) },
+        { k: 'repulsion', label: 'Répulsion entre espèces', type: 'range', min: 0, max: 2, step: 0.05, fmt: (v) => v.toFixed(2) },
+      ],
+    },
+    {
+      title: 'Population',
+      items: [
+        { k: 'agentSide', label: 'Agents', type: 'select', options: AGENT_OPTIONS, reset: true, num: true },
+        { k: 'species', label: 'Espèces', type: 'seg', options: [[1, '1'], [2, '2'], [3, '3']], reset: true },
+        { k: 'pattern', label: 'Départ', type: 'select', options: Object.entries(PATTERNS), reset: true },
+      ],
+    },
+    {
+      title: 'Rendu',
+      items: [
+        { k: 'palette', label: 'Palette', type: 'select', options: Object.entries(PALETTES).map(([k, p]) => [k, p.name]) },
+        { k: 'exposure', label: 'Exposition', type: 'range', min: 0.1, max: 3, step: 0.05, fmt: (v) => v.toFixed(2) },
+        { k: 'steps', label: 'Pas par image', type: 'seg', options: [[1, '1'], [2, '2'], [3, '3'], [4, '4']] },
+        { k: 'resolution', label: 'Résolution de la grille', type: 'select', options: RES_OPTIONS, reset: true, num: true },
+      ],
+    },
+  ];
+}
+
+function buildControls(root, ctx) {
+  const views = {};
+  for (const group of schema(ctx)) {
+    const g = document.createElement('section');
+    g.className = 'group';
+    g.innerHTML = `<h3>${group.title}</h3>`;
+    for (const item of group.items) {
+      const row = document.createElement('div');
+      row.className = 'ctl';
+      const id = `ctl-${item.k}`;
+      row.innerHTML = `<label for="${id}">${item.label}</label><output></output>`;
+      const out = row.querySelector('output');
+      let input;
+
+      if (item.type === 'range') {
+        input = document.createElement('input');
+        Object.assign(input, { type: 'range', id, min: item.min, max: item.max, step: item.step });
+        input.oninput = () => {
+          const v = Number(input.value);
+          out.textContent = item.fmt(v);
+          ctx.onChange(item.k, v, item.reset);
+        };
+        views[item.k] = (v) => { input.value = v; out.textContent = item.fmt(Number(v)); };
+      } else if (item.type === 'select') {
+        input = document.createElement('select');
+        input.id = id;
+        for (const [value, text] of item.options) input.add(new Option(text, value));
+        input.onchange = () => ctx.onChange(item.k, item.num ? Number(input.value) : input.value, item.reset);
+        views[item.k] = (v) => { input.value = String(v); };
+      } else {
+        input = document.createElement('div');
+        input.className = 'seg';
+        input.id = id;
+        for (const [value, text] of item.options) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.textContent = text;
+          b.dataset.v = value;
+          b.onclick = () => { views[item.k](value); ctx.onChange(item.k, value, item.reset); };
+          input.append(b);
+        }
+        views[item.k] = (v) => input.querySelectorAll('button').forEach((b) => b.classList.toggle('active', Number(b.dataset.v) === Number(v)));
+      }
+      row.append(input);
+      g.append(row);
+    }
+    root.append(g);
+  }
+  const note = document.createElement('p');
+  note.className = 'note';
+  note.textContent = 'Astuce : chaque réglage agit en direct. Le bouton lien copie une URL qui recrée exactement cette configuration.';
+  root.append(note);
+
+  const api = { sync(params) { for (const [k, set] of Object.entries(views)) set(params[k]); } };
+  api.sync(ctx.get());
+  return api;
+}
+
+// ---- js/recorder.js ----
+// Records the canvas to a video file with MediaRecorder (WebM or MP4, whatever the browser supports).
+
+const MAX_SECONDS = 15;
+const TYPES = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4;codecs=avc1', 'video/mp4'];
+
+class Recorder {
+  constructor(canvas, { onStart, onStop, onError }) {
+    this.canvas = canvas;
+    this.cb = { onStart, onStop, onError };
+    this.rec = null;
+  }
+
+  toggle() { this.rec ? this.stop() : this.start(); }
+
+  start() {
+    if (!window.MediaRecorder || !this.canvas.captureStream) {
+      this.cb.onError('Enregistrement vidéo non supporté par ce navigateur');
+      return;
+    }
+    const mimeType = TYPES.find((t) => MediaRecorder.isTypeSupported(t));
+    const stream = this.canvas.captureStream(60);
+    const chunks = [];
+    try {
+      this.rec = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 12_000_000 });
+    } catch (e) {
+      this.cb.onError('Impossible de démarrer l\'enregistrement');
+      return;
+    }
+    this.rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    this.rec.onstop = () => {
+      const type = this.rec.mimeType || mimeType || 'video/webm';
+      const blob = new Blob(chunks, { type });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `blob-${Date.now()}.${type.includes('mp4') ? 'mp4' : 'webm'}`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      stream.getTracks().forEach((t) => t.stop());
+      this.rec = null;
+      clearTimeout(this.timer);
+      this.cb.onStop();
+    };
+    this.rec.start(250);
+    this.timer = setTimeout(() => this.stop(), MAX_SECONDS * 1000);
+    this.cb.onStart();
+  }
+
+  stop() {
+    if (this.rec && this.rec.state !== 'inactive') this.rec.stop();
+  }
+}
+
+// ---- js/sim.js ----
+// Physarum simulation engine: WebGL2 GPGPU with ping-pong framebuffers.
+
+const DEG = Math.PI / 180;
+
+function compile(gl, type, src) {
+  const sh = gl.createShader(type);
+  gl.shaderSource(sh, src);
+  gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+    const log = gl.getShaderInfoLog(sh);
+    gl.deleteShader(sh);
+    throw new Error('Shader: ' + log);
+  }
+  return sh;
+}
+
+function program(gl, vs, fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, vs));
+  gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+    throw new Error('Link: ' + gl.getProgramInfoLog(p));
+  }
+  // Cache every active uniform location once.
+  const u = {};
+  const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) {
+    const info = gl.getActiveUniform(p, i);
+    const name = info.name.replace(/\[0\]$/, '');
+    u[name] = gl.getUniformLocation(p, info.name);
+  }
+  return { p, u };
+}
+
+function makeTarget(gl, w, h, internal, format, type, filter, wrap, data = null) {
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, internal, w, h, 0, format, type, data);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
+  const fbo = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+  if (status !== gl.FRAMEBUFFER_COMPLETE) {
+    throw new Error('Framebuffer incomplet (0x' + status.toString(16) + ')');
+  }
+  return { tex, fbo, w, h };
+}
+
+class Simulation {
+  constructor(canvas) {
+    this.canvas = canvas;
+    const gl = canvas.getContext('webgl2', {
+      antialias: false, alpha: false, depth: false, stencil: false,
+      preserveDrawingBuffer: false, powerPreference: 'high-performance',
+    });
+    if (!gl) throw new Error('WebGL2 n\'est pas disponible sur ce navigateur.');
+    if (!gl.getExtension('EXT_color_buffer_float')) {
+      throw new Error('Ce GPU ne sait pas écrire dans des textures flottantes (EXT_color_buffer_float).');
+    }
+    gl.getExtension('EXT_float_blend');
+    this.gl = gl;
+
+    this.progs = {
+      update: program(gl, FULLSCREEN_VS, UPDATE_FS),
+      deposit: program(gl, DEPOSIT_VS, DEPOSIT_FS),
+      diffuse: program(gl, FULLSCREEN_VS, DIFFUSE_FS),
+      render: program(gl, FULLSCREEN_VS, RENDER_FS),
+    };
+    this.vao = gl.createVertexArray(); // empty: vertices come from gl_VertexID
+
+    this.food = [];               // [{x, y}] in normalised 0..1 coords
+    this.pointer = { x: 0, y: 0, active: false, mode: 'paint', hover: false };
+    this.frame = 0;
+    this.time = 0;
+    this.agentSide = 0;
+  }
+
+  get agentCount() { return this.agentSide * this.agentSide; }
+
+  /** (Re)allocate every GPU buffer and seed the agents. */
+  reset(params, pattern) {
+    const gl = this.gl;
+    this._dispose();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const cw = Math.max(1, Math.round(this.canvas.clientWidth * dpr));
+    const ch = Math.max(1, Math.round(this.canvas.clientHeight * dpr));
+    this.canvas.width = cw;
+    this.canvas.height = ch;
+
+    // Simulation grid: decoupled from screen size, capped for performance.
+    const scale = params.resolution;
+    const css = Math.max(this.canvas.clientWidth, this.canvas.clientHeight);
+    const longSide = Math.min(2048, Math.round(css * scale));
+    const aspect = this.canvas.clientWidth / this.canvas.clientHeight;
+    this.resX = aspect >= 1 ? longSide : Math.round(longSide * aspect);
+    this.resY = aspect >= 1 ? Math.round(longSide / aspect) : longSide;
+
+    this.trail = [0, 1].map(() => makeTarget(gl, this.resX, this.resY,
+      gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, gl.LINEAR, gl.REPEAT));
+    for (const t of this.trail) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, t.fbo);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    }
+
+    this.agentSide = params.agentSide;
+    const data = seedAgents(this.agentSide, this.resX, this.resY, params.species, pattern, this.food);
+    this.agents = [0, 1].map((i) => makeTarget(gl, this.agentSide, this.agentSide,
+      gl.RGBA32F, gl.RGBA, gl.FLOAT, gl.NEAREST, gl.CLAMP_TO_EDGE, i === 0 ? data : null));
+    this.frame = 0;
+  }
+
+  _dispose() {
+    const gl = this.gl;
+    for (const t of [...(this.trail || []), ...(this.agents || [])]) {
+      gl.deleteTexture(t.tex);
+      gl.deleteFramebuffer(t.fbo);
+    }
+    this.trail = this.agents = null;
+  }
+
+  /** Advance the simulation by one step. */
+  step(p) {
+    const gl = this.gl;
+    gl.bindVertexArray(this.vao);
+    const [aIn, aOut] = this.agents;
+    const [tIn, tOut] = this.trail;
+    const ptr = this._pointerSim();
+
+    // 1. update agents (reads trail) ------------------------------------
+    let { p: prog, u } = this.progs.update;
+    gl.useProgram(prog);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, aOut.fbo);
+    gl.viewport(0, 0, aOut.w, aOut.h);
+    gl.disable(gl.BLEND);
+    this._bind(0, aIn.tex, u.uAgents);
+    this._bind(1, tIn.tex, u.uTrail);
+    gl.uniform2f(u.uRes, this.resX, this.resY);
+    gl.uniform1f(u.uSensorAngle, p.sensorAngle * DEG);
+    gl.uniform1f(u.uSensorDist, p.sensorDist * p.resolution);
+    gl.uniform1f(u.uTurn, p.turn * DEG);
+    gl.uniform1f(u.uSpeed, p.speed * p.resolution);
+    gl.uniform1f(u.uJitter, p.jitter);
+    gl.uniform1f(u.uRepulsion, p.species > 1 ? p.repulsion : 0);
+    gl.uniform1f(u.uSeed, (this.frame * 0.618034) % 997);
+    const repel = this.pointer.active && this.pointer.mode === 'repel';
+    gl.uniform4f(u.uPointer, ptr.x, ptr.y, ptr.r * 1.6, repel ? 1 : 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    // 2. deposit (additive points into current trail) -----------------------
+    ({ p: prog, u } = this.progs.deposit);
+    gl.useProgram(prog);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, tIn.fbo);
+    gl.viewport(0, 0, this.resX, this.resY);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    this._bind(0, aOut.tex, u.uAgents);
+    gl.uniform1i(u.uTexW, this.agentSide);
+    gl.uniform2f(u.uRes, this.resX, this.resY);
+    // Normalise so that the mean deposit per pixel per step equals p.deposit,
+    // independently of agent count and resolution.
+    gl.uniform1f(u.uDeposit, p.deposit * (this.resX * this.resY) / this.agentCount);
+    gl.drawArrays(gl.POINTS, 0, this.agentCount);
+    gl.disable(gl.BLEND);
+
+    // 3. diffuse + decay -------------------------------------------------
+    ({ p: prog, u } = this.progs.diffuse);
+    gl.useProgram(prog);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, tOut.fbo);
+    this._bind(0, tIn.tex, u.uTrail);
+    gl.uniform2f(u.uRes, this.resX, this.resY);
+    gl.uniform1f(u.uDecay, p.decay);
+    gl.uniform1f(u.uDiffuse, p.diffuse);
+    this._food(u);
+    gl.uniform1f(u.uFoodStrength, 120 * p.deposit);
+    const brush = this.pointer.active && this.pointer.mode !== 'repel' && this.pointer.mode !== 'food'
+      ? (this.pointer.mode === 'erase' ? -1 : 1) : 0;
+    gl.uniform4f(u.uBrush, ptr.x, ptr.y, ptr.r, brush);
+    gl.uniform1f(u.uBrushStrength, 4 * p.deposit);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    this.agents.reverse();
+    this.trail.reverse();
+    this.frame++;
+  }
+
+  render(p, palette, dt) {
+    const gl = this.gl;
+    this.time += dt;
+    gl.bindVertexArray(this.vao);
+    const { p: prog, u } = this.progs.render;
+    gl.useProgram(prog);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    this._bind(0, this.trail[0].tex, u.uTrail);
+    gl.uniform2f(u.uView, this.canvas.width, this.canvas.height);
+    gl.uniform2f(u.uRes, this.resX, this.resY);
+    gl.uniform3fv(u.uBg, palette.bg);
+    gl.uniform3fv(u.uC0, palette.colors[0]);
+    gl.uniform3fv(u.uC1, palette.colors[1]);
+    gl.uniform3fv(u.uC2, palette.colors[2]);
+    // Expected steady-state concentration per channel ≈ deposit / (n·(1-decay)).
+    const mean = p.deposit / (p.species * (1 - p.decay));
+    gl.uniform1f(u.uExposure, p.exposure / mean);
+    this._food(u);
+    gl.uniform1f(u.uTime, this.time);
+    const ptr = this._pointerSim();
+    const showRing = this.pointer.hover && this.pointer.mode !== 'food';
+    gl.uniform4f(u.uPointer, ptr.x, ptr.y, ptr.r, showRing ? 1 : 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  _bind(unit, tex, loc) {
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.uniform1i(loc, unit);
+  }
+
+  _food(u) {
+    const gl = this.gl;
+    const n = Math.min(this.food.length, MAX_FOOD);
+    const arr = new Float32Array(MAX_FOOD * 4);
+    const r = Math.max(4, Math.min(this.resX, this.resY) * 0.012);
+    for (let i = 0; i < n; i++) {
+      arr[i * 4] = this.food[i].x * this.resX;
+      arr[i * 4 + 1] = this.food[i].y * this.resY;
+      arr[i * 4 + 2] = r;
+    }
+    gl.uniform4fv(u.uFood, arr);
+    gl.uniform1i(u.uFoodCount, n);
+  }
+
+  _pointerSim() {
+    const c = this.canvas;
+    return {
+      x: (this.pointer.x / c.clientWidth) * this.resX,
+      y: (1 - this.pointer.y / c.clientHeight) * this.resY,
+      r: Math.min(this.resX, this.resY) * 0.06,
+    };
+  }
+
+  addFood(clientX, clientY) {
+    const c = this.canvas;
+    const x = clientX / c.clientWidth;
+    const y = 1 - clientY / c.clientHeight;
+    // Tap on an existing source removes it.
+    const hit = this.food.findIndex((f) => Math.hypot((f.x - x) * c.clientWidth, (f.y - y) * c.clientHeight) < 22);
+    if (hit >= 0) this.food.splice(hit, 1);
+    else if (this.food.length < MAX_FOOD) this.food.push({ x, y });
+  }
+}
+
+/** Build the initial agent texture on the CPU. */
+function seedAgents(side, w, h, species, pattern, food = []) {
+  const n = side * side;
+  const data = new Float32Array(n * 4);
+  const cx = w / 2, cy = h / 2;
+  const m = Math.min(w, h);
+  const TAU = Math.PI * 2;
+  for (let i = 0; i < n; i++) {
+    let x, y, a, s = Math.floor(Math.random() * species);
+    const t = Math.random() * TAU;
+    switch (pattern) {
+      case 'disk': {
+        const r = Math.sqrt(Math.random()) * m * 0.32;
+        x = cx + Math.cos(t) * r; y = cy + Math.sin(t) * r;
+        a = t; // facing outward
+        break;
+      }
+      case 'ring': {
+        const r = m * (0.38 + (Math.random() - 0.5) * 0.04);
+        x = cx + Math.cos(t) * r; y = cy + Math.sin(t) * r;
+        a = t + Math.PI; // facing the centre
+        s = Math.floor((t / TAU) * species) % species; // one arc per species
+        break;
+      }
+      case 'center': {
+        const r = Math.random() * m * 0.02;
+        x = cx + Math.cos(t) * r; y = cy + Math.sin(t) * r;
+        a = t;
+        break;
+      }
+      case 'clusters': {
+        const k = s; // one blob per species
+        const ang = (k / species) * TAU + Math.PI / 2;
+        const ox = species > 1 ? Math.cos(ang) * m * 0.22 : 0;
+        const oy = species > 1 ? Math.sin(ang) * m * 0.22 : 0;
+        const r = Math.sqrt(Math.random()) * m * 0.12;
+        x = cx + ox + Math.cos(t) * r; y = cy + oy + Math.sin(t) * r;
+        a = Math.random() * TAU;
+        break;
+      }
+      case 'food': {
+        if (!food.length) { x = Math.random() * w; y = Math.random() * h; a = t; break; }
+        const f = food[Math.floor(Math.random() * food.length)];
+        const r = Math.random() * m * 0.03;
+        x = f.x * w + Math.cos(t) * r; y = f.y * h + Math.sin(t) * r;
+        a = t;
+        break;
+      }
+      default: // 'random'
+        x = Math.random() * w; y = Math.random() * h; a = t;
+    }
+    data[i * 4] = ((x % w) + w) % w;
+    data[i * 4 + 1] = ((y % h) + h) % h;
+    data[i * 4 + 2] = a;
+    data[i * 4 + 3] = s;
+  }
+  return data;
+}
+
+// ---- js/main.js ----
+
+
+
+
+const REPO_URL = 'https://github.com/ChaimaaAouloul/blob-physarum';
+const $ = (s) => document.querySelector(s);
+const canvas = $('#stage');
+
+const isSmall = matchMedia('(pointer: coarse)').matches || Math.min(screen.width, screen.height) < 700;
+const deviceDefaults = { agentSide: isSmall ? 512 : 1024, resolution: 1 };
+
+let sim;
+try {
+  sim = new Simulation(canvas);
+} catch (err) {
+  $('#fatal-msg').textContent = err.message;
+  $('#fatal').hidden = false;
+  throw err;
+}
+
+const state = {
+  params: { ...DEFAULTS, ...deviceDefaults },
+  presetId: null,
+  paused: false,
+  tool: 'paint',
+  uiHidden: false,
+};
+
+// ---------------------------------------------------------------------------
+// Presets & URL state
+// ---------------------------------------------------------------------------
+function applyPreset(id, { resetFood = true } = {}) {
+  const preset = PRESETS.find((p) => p.id === id) || PRESETS[0];
+  state.presetId = preset.id;
+  const keep = { agentSide: state.params.agentSide, resolution: state.params.resolution };
+  state.params = { ...DEFAULTS, ...keep, ...preset.params };
+  if (resetFood) sim.food = preset.food === 'cities' ? cityLayout() : [];
+  restart();
+  controls.sync(state.params);
+  showHint(preset.hint);
+  document.querySelectorAll('#presets button').forEach((b) => b.classList.toggle('active', b.dataset.id === preset.id));
+}
+
+function restart() {
+  sim.reset(state.params, state.params.pattern);
+  updateStats();
+}
+
+function encodeState() {
+  const q = new URLSearchParams();
+  if (state.presetId) q.set('preset', state.presetId);
+  for (const [k, v] of Object.entries(state.params)) {
+    if (k === 'agentSide' || k === 'resolution') continue; // device-specific
+    const preset = PRESETS.find((p) => p.id === state.presetId);
+    const base = { ...DEFAULTS, ...(preset ? preset.params : {}) };
+    if (base[k] !== v) q.set(k, v);
+  }
+  if (sim.food.length) q.set('food', sim.food.map((f) => `${f.x.toFixed(3)},${f.y.toFixed(3)}`).join(';'));
+  return q.toString();
+}
+
+function decodeState() {
+  const q = new URLSearchParams(location.hash.slice(1));
+  if (![...q.keys()].length) return false;
+  applyPreset(q.get('preset') || 'reseau', { resetFood: !q.has('food') });
+  for (const [k, v] of q) {
+    if (!(k in DEFAULTS) || k === 'agentSide' || k === 'resolution') continue;
+    state.params[k] = typeof DEFAULTS[k] === 'number' ? Number(v) : v;
+  }
+  if (q.has('food')) {
+    sim.food = q.get('food').split(';').map((s) => s.split(',').map(Number))
+      .filter((a) => a.length === 2 && a.every(Number.isFinite)).map(([x, y]) => ({ x, y }));
+  }
+  restart();
+  controls.sync(state.params);
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// UI
+// ---------------------------------------------------------------------------
+const controls = buildControls($('#controls'), {
+  PALETTES, PATTERNS,
+  get: () => state.params,
+  onChange(key, value, needsReset) {
+    state.params[key] = value;
+    if (needsReset) restart();
+  },
+});
+
+const presetNav = $('#presets');
+PRESETS.forEach((p, i) => {
+  const b = document.createElement('button');
+  b.dataset.id = p.id;
+  b.innerHTML = `<kbd>${i + 1}</kbd>${p.name}`;
+  b.onclick = () => applyPreset(p.id);
+  presetNav.append(b);
+});
+
+let hintTimer;
+function showHint(text) {
+  const el = $('#hint');
+  el.textContent = text;
+  el.style.opacity = 1;
+  clearTimeout(hintTimer);
+  hintTimer = setTimeout(() => { el.style.opacity = 0; }, 7000);
+}
+
+let toastTimer;
+function toast(msg) {
+  const el = $('#toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+}
+
+function setTool(tool) {
+  state.tool = tool;
+  sim.pointer.mode = tool;
+  document.querySelectorAll('#tools button').forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
+  canvas.style.cursor = tool === 'food' ? 'copy' : 'crosshair';
+  if (tool === 'food') showHint('Touche l\'écran pour poser de la nourriture. Touche une source pour l\'enlever.');
+}
+document.querySelectorAll('#tools button').forEach((b) => { b.onclick = () => setTool(b.dataset.tool); });
+
+function togglePause(force) {
+  state.paused = force ?? !state.paused;
+  document.body.classList.toggle('paused', state.paused);
+}
+function togglePanel(force) {
+  $('#panel').classList.toggle('open', force);
+}
+function toggleInfo() {
+  const d = $('#info');
+  d.open ? d.close() : d.showModal();
+}
+
+$('#btn-play').onclick = () => togglePause();
+$('#btn-reset').onclick = () => { restart(); toast('Nouvelle culture'); };
+$('#btn-panel').onclick = () => togglePanel();
+$('#btn-info').onclick = toggleInfo;
+$('#btn-shot').onclick = () => { shotRequested = true; };
+$('#btn-share').onclick = share;
+$('#btn-rec').onclick = () => recorder.toggle();
+document.querySelectorAll('[data-close]').forEach((b) => {
+  b.onclick = () => {
+    const t = b.dataset.close;
+    t === 'info' ? $('#info').close() : togglePanel(false);
+  };
+});
+$('#info').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+$('#repo-link').href = REPO_URL;
+
+async function share() {
+  const url = `${location.origin}${location.pathname}#${encodeState()}`;
+  history.replaceState(null, '', url);
+  try {
+    if (navigator.share && isSmall) await navigator.share({ title: 'Blob', url });
+    else { await navigator.clipboard.writeText(url); toast('Lien copié !'); }
+  } catch { /* user cancelled */ }
+}
+
+const recorder = new Recorder(canvas, {
+  onStart: () => { document.body.classList.add('recording'); toast('Enregistrement… (15 s max)'); },
+  onStop: () => { document.body.classList.remove('recording'); toast('Vidéo enregistrée'); },
+  onError: (m) => toast(m),
+});
+
+// ---------------------------------------------------------------------------
+// Input
+// ---------------------------------------------------------------------------
+function pointerPos(e) {
+  const r = canvas.getBoundingClientRect();
+  sim.pointer.x = e.clientX - r.left;
+  sim.pointer.y = e.clientY - r.top;
+}
+canvas.addEventListener('pointerdown', (e) => {
+  pointerPos(e);
+  togglePanel(false);
+  if (state.tool === 'food') {
+    sim.addFood(sim.pointer.x, sim.pointer.y);
+    return;
+  }
+  canvas.setPointerCapture(e.pointerId);
+  sim.pointer.active = true;
+});
+canvas.addEventListener('pointermove', (e) => {
+  pointerPos(e);
+  sim.pointer.hover = e.pointerType === 'mouse' || sim.pointer.active;
+});
+const release = (e) => {
+  sim.pointer.active = false;
+  if (e.pointerType !== 'mouse') sim.pointer.hover = false;
+};
+canvas.addEventListener('pointerup', release);
+canvas.addEventListener('pointercancel', release);
+canvas.addEventListener('pointerleave', () => { sim.pointer.hover = false; });
+
+addEventListener('keydown', (e) => {
+  if (e.target.closest('input, select, textarea') || e.metaKey || e.ctrlKey) return;
+  const k = e.key.toLowerCase();
+  if (k === ' ') { e.preventDefault(); togglePause(); }
+  else if (k === 'backspace') restart();
+  else if (k >= '1' && k <= String(PRESETS.length)) applyPreset(PRESETS[+k - 1].id);
+  else if (k === 'p') setTool('paint');
+  else if (k === 'e') setTool('erase');
+  else if (k === 'r') setTool('repel');
+  else if (k === 'f') setTool('food');
+  else if (k === 'g') togglePanel();
+  else if (k === 'i') toggleInfo();
+  else if (k === 's') shotRequested = true;
+  else if (k === 'v') recorder.toggle();
+  else if (k === 'h') {
+    state.uiHidden = !state.uiHidden;
+    document.body.classList.toggle('ui-hidden', state.uiHidden);
+  }
+});
+
+let resizeTimer;
+addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(restart, 250);
+});
+
+// ---------------------------------------------------------------------------
+// Main loop
+// ---------------------------------------------------------------------------
+let shotRequested = false;
+let last = performance.now();
+let fps = 60;
+let fpsTimer = 0;
+let lowFpsTime = 0;
+let autoDowngraded = false;
+
+function updateStats() {
+  const n = sim.agentCount;
+  $('#stat-agents').textContent = n >= 1e6 ? (n / 1e6).toFixed(1).replace('.', ',') + ' M'
+    : Math.round(n / 1000) + ' k';
+}
+
+function frame(now) {
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  fps += (1 / Math.max(dt, 1e-3) - fps) * 0.05;
+
+  if (!state.paused) {
+    for (let i = 0; i < state.params.steps; i++) sim.step(state.params);
+  }
+  sim.render(state.params, PALETTES[state.params.palette] || PALETTES.bioluminescence, dt);
+
+  if (shotRequested) {
+    shotRequested = false;
+    canvas.toBlob((blob) => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `blob-${Date.now()}.png`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      toast('Photo enregistrée');
+    }, 'image/png');
+  }
+
+  fpsTimer += dt;
+  if (fpsTimer > 0.5) {
+    fpsTimer = 0;
+    $('#stat-fps').textContent = Math.round(fps);
+  }
+
+  // If the device struggles in the first seconds, halve the population once.
+  if (!autoDowngraded && !state.paused && sim.frame > 30) {
+    lowFpsTime = fps < 24 ? lowFpsTime + dt : 0;
+    if (lowFpsTime > 2.5 && state.params.agentSide > 256) {
+      autoDowngraded = true;
+      state.params.agentSide = state.params.agentSide >= 1024 ? 512 : 256;
+      controls.sync(state.params);
+      restart();
+      toast('Population réduite pour rester fluide');
+    }
+  }
+  requestAnimationFrame(frame);
+}
+
+if (!decodeState()) applyPreset('reseau');
+setTool('paint');
+requestAnimationFrame(frame);
+
+// Expose for debugging & automated screenshots.
+window.blob = { sim, state, applyPreset, restart };
+
+</script>
+</body>
+</html>
