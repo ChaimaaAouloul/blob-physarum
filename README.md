@@ -7,7 +7,7 @@
 Simulation temps réel du blob (*Physarum polycephalum*) en WebGL2 : jusqu'à 4 millions d'agents,
 zéro dépendance, zéro étape de build.
 
-### [▶ Essayer en direct](https://blob-physarum.netlify.app)
+### [▶ Essayer en direct](https://chaimaaaouloul.github.io/blob-physarum/)
 
 <img src="docs/preview.jpg" alt="Le blob relie des sources de nourriture en un réseau" width="100%">
 
