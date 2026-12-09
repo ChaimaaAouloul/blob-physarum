@@ -117,7 +117,7 @@ node scripts/bundle.mjs   # écrit dist/blob.html
 │   ├── ui.js           panneau de réglages généré depuis un schéma
 │   ├── recorder.js     capture vidéo via MediaRecorder
 │   └── main.js         boucle, entrées, état dans l'URL, raccourcis
-├── scripts/bundle.mjs  génère la version fichier unique
+└── scripts/bundle.mjs  génère la version fichier unique
 ```
 
 ## Raccourcis
