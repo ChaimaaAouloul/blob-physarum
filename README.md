@@ -118,7 +118,6 @@ node scripts/bundle.mjs   # écrit dist/blob.html
 │   ├── recorder.js     capture vidéo via MediaRecorder
 │   └── main.js         boucle, entrées, état dans l'URL, raccourcis
 ├── scripts/bundle.mjs  génère la version fichier unique
-└── netlify.toml        déploiement statique + en-têtes de sécurité (CSP)
 ```
 
 ## Raccourcis
